@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THYQORA.AI</title>
+  <style>
+    :root { --bg:#06040c; --panel:rgba(22,15,42,0.78); --border:rgba(168,85,247,0.34); --accent-2:#c084fc; --text:#f5f3ff; --muted:#b794f4; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; font-family:system-ui,sans-serif; color:var(--text); background:radial-gradient(circle at 15% 15%, rgba(147,51,234,0.32), transparent 42%), var(--bg); display:grid; grid-template-columns:280px 1fr; gap:14px; padding:14px; }
+    .glass { background:var(--panel); backdrop-filter:blur(20px); border:1px solid var(--border); border-radius:20px; }
+    aside { padding:16px; display:flex; flex-direction:column; gap:12px; }
+    .brand { font-size:1.25rem; font-weight:800; color:var(--accent-2); }
+    button, select, input[type="text"], textarea { background:rgba(12,8,22,0.85); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:10px 12px; font-size:0.9rem; outline:none; }
+    button { background:rgba(147,51,234,0.24); cursor:pointer; }
+    .sessions { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
+    .session-item { padding:10px; border-radius:12px; background:rgba(255,255,255,0.04); font-size:0.84rem; cursor:pointer; }
+    main { display:flex; flex-direction:column; padding:16px; gap:12px; height:calc(100vh - 28px); }
+    .topbar, .tabs { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+    .tab-panel { display:none; flex:1; flex-direction:column; gap:10px; min-height:0; }
+    .tab-panel.active { display:flex; }
+    .messages { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+    .msg { max-width:82%; padding:12px 14px; border-radius:15px; white-space:pre-wrap; line-height:1.65; }
+    .user { align-self:flex-start; background:rgba(147,51,234,0.36); }
+    .ai { align-self:flex-end; background:rgba(13,9,24,0.9); border:1px solid var(--border); }
+    .composer { display:flex; gap:8px; }
+    .composer input { flex:1; }
+    .card { padding:14px; border-radius:14px; background:rgba(12,8,22,0.75); border:1px solid var(--border); display:flex; flex-direction:column; gap:10px; }
+    @media (max-width:860px) { body { grid-template-columns:1fr; } aside { display:none; } main { height:auto; min-height:calc(100vh - 28px); } }
+  </style>
+</head>
+<body>
+  <aside class="glass">
+    <div class="brand">THYQORA.AI <small id="verBadge">v1.2.1</small></div>
+    <button id="newChatBtn">+ محادثة جديدة</button>
+    <select id="voiceSelect"><option value="male_basra">صوت رجالي — بصراوي</option><option value="female_basra">صوت نسائي — بصراوي</option></select>
+    <select id="providerModeSelect"><option value="offline_only">محلي فقط</option><option value="local_first">محلي أولاً + احتياطي</option></select>
+    <div class="sessions" id="sessionsList"></div>
+  </aside>
+  <main class="glass">
+    <div class="topbar">
+      <div class="tabs">
+        <button data-tab="chatTab">المحادثة</button>
+        <button data-tab="codeTab">البرمجة</button>
+        <button data-tab="updateTab">التحديثات OTA</button>
+        <button data-tab="memTab">الذاكرة والربط</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="camBtn">📷 كاميرا</button>
+        <button id="fileBtn">📎 ملف</button>
+        <button id="micBtn">🎙️ صوت</button>
+        <button id="stopSpeakBtn">⏹ إيقاف</button>
+        <input id="fileInput" type="file" hidden />
+      </div>
+    </div>
+    <section class="tab-panel active" id="chatTab">
+      <div class="messages" id="messages"></div>
+      <div class="composer"><input id="promptInput" type="text" placeholder="اكتب رسالتك..." /><button id="sendBtn">إرسال</button></div>
+    </section>
+    <section class="tab-panel" id="codeTab">
+      <div class="card">
+        <textarea id="codeInput" rows="7">print("هلا بيك يا مصطفى")</textarea>
+        <button id="runCodeBtn">تشغيل آمن</button>
+        <pre id="codeOutput" style="margin:0;white-space:pre-wrap;color:var(--accent-2)"></pre>
+      </div>
+    </section>
+    <section class="tab-panel" id="updateTab">
+      <div class="card">
+        <div id="updateStatus" style="color:var(--muted)">النسخة الحالية: v1.2.1</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="checkUpdateBtn">فحص التحديث</button>
+          <button id="applyUpdateBtn" disabled>تثبيت التحديث الآن</button>
+          <button id="rollbackBtn">استرجاع النسخة السابقة</button>
+        </div>
+      </div>
+    </section>
+    <section class="tab-panel" id="memTab">
+      <div class="card">
+        <input id="apiBaseInput" type="text" placeholder="https://your-railway-url" />
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="saveApiBtn">حفظ السيرفر</button>
+          <button id="exportBtn">تصدير JSON</button>
+          <button id="clearLocalBtn">مسح الذاكرة</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const APP_VERSION = localStorage.getItem("thyqora_active_version") || "1.2.0";
+    const LOCAL_KEY = "thyqora_local_sessions_v1";
+    const PREV_HTML_KEY = "thyqora_prev_ui_html";
+    let sessionId = null, pendingUpdate = null;
+    const getApiBase = () => (localStorage.getItem("thyqora_api_base") || "http://127.0.0.1:8000").replace(/\/$/, "");
+    document.getElementById("verBadge").textContent = "v" + APP_VERSION;
+    document.getElementById("updateStatus").textContent = "النسخة الحالية: v" + APP_VERSION;
+    document.getElementById("apiBaseInput").value = getApiBase();
+    document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+      document.getElementById(b.dataset.tab).classList.add("active");
+    });
+    const readStore = () => { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || "{}"); } catch { return {}; } };
+    const writeStore = s => localStorage.setItem(LOCAL_KEY, JSON.stringify(s));
+    function renderSessions() {
+      const s = readStore(), list = document.getElementById("sessionsList"); list.innerHTML = "";
+      Object.keys(s).reverse().forEach((sid, i) => {
+        const d = document.createElement("div"); d.className = "session-item"; d.textContent = `جلسة #${i+1} (${sid.slice(0,6)})`;
+        d.onclick = () => { sessionId = sid; const m = document.getElementById("messages"); m.innerHTML = ""; (s[sid]||[]).forEach(x => addMsg(x.content, x.role, false)); };
+        list.appendChild(d);
+      });
+    }
+    function addMsg(text, role, persist=true) {
+      const m = document.getElementById("messages"), d = document.createElement("div");
+      d.className = `msg ${role}`; d.textContent = text; m.appendChild(d); m.scrollTop = m.scrollHeight;
+      if (persist && sessionId) { const s = readStore(); s[sessionId] = s[sessionId] || []; s[sessionId].push({role, content:text, ts:Date.now()}); writeStore(s); renderSessions(); }
+    }
+    async function sendMsg() {
+      const inp = document.getElementById("promptInput"), text = inp.value.trim(); if (!text) return; inp.value = "";
+      if (!sessionId) sessionId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+      addMsg(text, "user");
+      try {
+        const r = await fetch(`${getApiBase()}/api/chat`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ session_id:sessionId, message:text, voice:document.getElementById("voiceSelect").value, provider_mode:document.getElementById("providerModeSelect").value }) });
+        const d = await r.json(); sessionId = d.session_id || sessionId; addMsg(d.reply, "ai");
+      } catch { addMsg("وضع عدم الاتصال: تم حفظ رسالتك محلياً.", "ai"); }
+    }
+    document.getElementById("sendBtn").onclick = sendMsg;
+    document.getElementById("promptInput").addEventListener("keydown", e => e.key === "Enter" && sendMsg());
+    document.getElementById("newChatBtn").onclick = () => { sessionId = null; document.getElementById("messages").innerHTML = ""; };
+    document.getElementById("stopSpeakBtn").onclick = () => { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); };
+    document.getElementById("runCodeBtn").onclick = async () => {
+      const out = document.getElementById("codeOutput");
+      try {
+        const r = await fetch(`${getApiBase()}/api/code/run`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ code:document.getElementById("codeInput").value, project_id:"beta_tester" }) });
+        out.textContent = JSON.stringify((await r.json()).execution, null, 2);
+      } catch { out.textContent = "تعذر الاتصال بالسيرفر."; }
+    };
+    async function sha256Hex(str) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,"0")).join("");
+    }
+    document.getElementById("checkUpdateBtn").onclick = async () => {
+      const st = document.getElementById("updateStatus");
+      try {
+        const d = await (await fetch(`${getApiBase()}/api/updates/check?current_version=${encodeURIComponent(APP_VERSION)}`)).json();
+        if (d.update_available) { pendingUpdate = d; st.textContent = `يتوفر تحديث v${d.latest_version}: ${d.notes||""}`; document.getElementById("applyUpdateBtn").disabled = false; }
+        else { pendingUpdate = null; st.textContent = `أنت على أحدث نسخة (v${APP_VERSION}).`; document.getElementById("applyUpdateBtn").disabled = true; }
+      } catch { st.textContent = "تعذر فحص التحديثات."; }
+    };
+    document.getElementById("applyUpdateBtn").onclick = async () => {
+      if (!pendingUpdate) return;
+      const d = await (await fetch(`${getApiBase()}/api/updates/bundle`)).json();
+      if (d.sha256 && (await sha256Hex(d.html)) !== d.sha256) { document.getElementById("updateStatus").textContent = "فشل التحقق SHA-256."; return; }
+      localStorage.setItem(PREV_HTML_KEY, document.documentElement.outerHTML);
+      localStorage.setItem("thyqora_active_version", d.version);
+      document.open(); document.write(d.html); document.close();
+    };
+    document.getElementById("rollbackBtn").onclick = () => { const p = localStorage.getItem(PREV_HTML_KEY); if (p) { document.open(); document.write(p); document.close(); } };
+    document.getElementById("saveApiBtn").onclick = () => { localStorage.setItem("thyqora_api_base", document.getElementById("apiBaseInput").value.trim()); };
+    document.getElementById("exportBtn").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(readStore(),null,2)],{type:"application/json"})); a.download="thyqora-beta-memory.json"; a.click(); };
+    document.getElementById("clearLocalBtn").onclick = () => { localStorage.removeItem(LOCAL_KEY); document.getElementById("messages").innerHTML=""; renderSessions(); };
+    document.getElementById("fileBtn").onclick = () => document.getElementById("fileInput").click();
+    document.getElementById("fileInput").onchange = async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("file",f); fd.append("save_file","true"); try { const d = await (await fetch(`${getApiBase()}/api/files/inspect`,{method:"POST",body:fd})).json(); addMsg(`تم فحص الملف: ${d.filename} (${d.size_kb} KB)`,"user"); } catch { addMsg(`تم اختيار الملف محلياً: ${f.name}`,"user"); } };
+    document.getElementById("camBtn").onclick = async () => { try { const s = await navigator.mediaDevices.getUserMedia({video:true}); s.getTracks().forEach(t=>t.stop()); addMsg("تم التحقق من الكاميرا.","ai"); } catch { addMsg("تعذر الوصول للكاميرا.","ai"); } };
+    document.getElementById("micBtn").onclick = () => { const SR = window.SpeechRecognition||window.webkitSpeechRecognition; if (!SR) return addMsg("المتصفح لا يدعم STT المباشر.","ai"); const r = new SR(); r.lang="ar-IQ"; r.onresult = e => { document.getElementById("promptInput").value=e.results[0][0].transcript; sendMsg(); }; r.start(); };
+    renderSessions();
+  </script>
+</body>
+</html>

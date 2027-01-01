@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.env
+data/
+*.db
+*.jsonl
+node_modules/
+android/app/build/
+.pytest_cache/

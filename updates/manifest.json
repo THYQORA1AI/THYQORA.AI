@@ -1,0 +1,9 @@
+{
+  "latest_version": "1.2.1",
+  "channel": "beta",
+  "notes": "تحديث OTA جاهز للتجربة (3-4 مستخدمين).",
+  "bundle_file": "index.html",
+  "bundle_url": "/api/updates/bundle",
+  "sha256": "914bcf6928a51a00c912f5051ac2d92f31f590dacd181a5f7a4177b7da719585",
+  "size_bytes": 12663
+}
