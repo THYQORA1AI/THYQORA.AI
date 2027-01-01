@@ -1,0 +1,89 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_type:
+        description: Android release artifact
+        required: true
+        type: choice
+        options:
+          - bundle
+          - apk
+        default: bundle
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Decode Android signing keystore
+        env:
+          THYQORA_KEYSTORE_B64: ${{ secrets.THYQORA_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$THYQORA_KEYSTORE_B64" || { echo "Missing THYQORA_KEYSTORE_B64 secret"; exit 1; }
+          install -d -m 700 /tmp/thyqora-signing
+          printf '%s' "$THYQORA_KEYSTORE_B64" | base64 --decode > /tmp/thyqora-signing/release.keystore
+          chmod 600 /tmp/thyqora-signing/release.keystore
+          test -s /tmp/thyqora-signing/release.keystore
+
+      - name: Write temporary signing properties
+        env:
+          THYQORA_STORE_PASSWORD: ${{ secrets.THYQORA_STORE_PASSWORD }}
+          THYQORA_KEY_ALIAS: ${{ secrets.THYQORA_KEY_ALIAS }}
+          THYQORA_KEY_PASSWORD: ${{ secrets.THYQORA_KEY_PASSWORD }}
+        run: python scripts/write_android_signing_properties.py
+
+      - name: Build signed Android artifact
+        env:
+          ARTIFACT_TYPE: ${{ inputs.artifact_type }}
+        run: |
+          set -euo pipefail
+          cd android
+          if [ "$ARTIFACT_TYPE" = "bundle" ]; then
+            ./gradlew bundleRelease --no-daemon
+          else
+            ./gradlew assembleRelease --no-daemon
+          fi
+
+      - name: Upload signed artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thyqora-android-${{ inputs.artifact_type }}-${{ github.run_number }}
+          path: ${{ inputs.artifact_type == 'bundle' && 'android/app/build/outputs/bundle/release/app-release.aab' || 'android/app/build/outputs/apk/release/app-release.apk' }}
+          if-no-files-found: error
+
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f -- android/keystore.properties
+          rm -rf -- /tmp/thyqora-signing

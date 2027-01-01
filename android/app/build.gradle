@@ -7,11 +7,19 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def signingProperties = new Properties()
+def signingPropertiesFile = rootProject.file("keystore.properties")
+if (signingPropertiesFile.isFile()) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
+}
+def signingValue = { String environmentName, String propertyName ->
+    System.getenv(environmentName) ?: signingProperties.getProperty(propertyName)
+}
 def releaseSigning = [
-    storePath: System.getenv("THYQORA_KEYSTORE_PATH"),
-    storePassword: System.getenv("THYQORA_KEYSTORE_PASSWORD"),
-    keyAlias: System.getenv("THYQORA_KEY_ALIAS"),
-    keyPassword: System.getenv("THYQORA_KEY_PASSWORD")
+    storePath: signingValue("THYQORA_KEYSTORE_PATH", "storeFile"),
+    storePassword: signingValue("THYQORA_KEYSTORE_PASSWORD", "storePassword"),
+    keyAlias: signingValue("THYQORA_KEY_ALIAS", "keyAlias"),
+    keyPassword: signingValue("THYQORA_KEY_PASSWORD", "keyPassword")
 ]
 def missingSigningValues = new LinkedHashSet(releaseSigning.findAll { key, value -> !value }.keySet())
 if (releaseSigning.storePath && !file(releaseSigning.storePath).isFile()) {

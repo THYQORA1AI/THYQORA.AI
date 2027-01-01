@@ -30,10 +30,10 @@ npm run android:sync
 
 عنوان Railway لا يُضمّن افتراضيًا. بعد نشر `/health` أدخل عنوان HTTPS ورمز `THYQORA_API_TOKEN` في تبويب «الذاكرة والربط»؛ يُحفظان محليًا في WebView ولا يُضمّن الرمز في الحزمة. على Railway أبقِ `THYQORA_API_TOKEN` سرًا، واضبط `THYQORA_ALLOWED_ORIGINS` على `https://localhost,capacitor://localhost` وأضف أصل الويب الفعلي عند استخدامه.
 
-لإنشاء keystore جديد لأول إصدار، شغّل `sh scripts/generate-android-keystore.sh` واتبع مطالبات `keytool` التفاعلية. يُحفظ الملف افتراضيًا خارج المستودع في `~/.config/thyqora/android/thyqora-release.keystore`. احتفظ بنسخة احتياطية آمنة؛ فقدانه يمنع توقيع تحديثات Android المتوافقة. أدخل كلمات المرور تفاعليًا في الطرفية ثم نفّذ البناء:
+لإنشاء keystore جديد لأول إصدار، شغّل `sh scripts/generate-android-keystore.sh` واتبع مطالبات `keytool` التفاعلية. يُحفظ الملف افتراضيًا خارج المستودع في `~/thyqora-signing/release.keystore`. احتفظ بنسخة احتياطية آمنة؛ فقدانه يمنع توقيع تحديثات Android المتوافقة. أدخل كلمات المرور تفاعليًا في الطرفية ثم نفّذ البناء:
 
 ```sh
-export THYQORA_KEYSTORE_PATH="$HOME/.config/thyqora/android/thyqora-release.keystore"
+export THYQORA_KEYSTORE_PATH="$HOME/thyqora-signing/release.keystore"
 export THYQORA_KEY_ALIAS=thyqora-release
 read -r -s -p "Keystore password: " THYQORA_KEYSTORE_PASSWORD; printf '\n'
 export THYQORA_KEYSTORE_PASSWORD
@@ -44,6 +44,8 @@ unset THYQORA_KEYSTORE_PASSWORD THYQORA_KEY_PASSWORD
 ```
 
 يفشل بناء release عند غياب بيانات التوقيع. لا تحفظ هذه القيم في Git أو في إعدادات الحزمة.
+
+يمكن تشغيل البناء من GitHub Actions يدويًا عبر workflow `Android Release`. أضف أسرار المستودع `THYQORA_KEYSTORE_B64` (محتوى keystore بترميز Base64)، و`THYQORA_STORE_PASSWORD`، و`THYQORA_KEY_ALIAS`، و`THYQORA_KEY_PASSWORD`. يولّد workflow ملف الخصائص مؤقتًا وينظّف ملف الخصائص والـkeystore بعد رفع APK/AAB. يستخدم Node 24 لمطابقة الحد الأدنى المطلوب من Capacitor CLI الحالي، وينفّذ `npm ci` و`npx cap sync android` من جذر المستودع حيث توجد ملفات npm وCapacitor.
 
 ## توقيع تحديثات OTA
 

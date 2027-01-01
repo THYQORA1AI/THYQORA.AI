@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-key_path=${THYQORA_KEYSTORE_PATH:-"$HOME/.config/thyqora/android/thyqora-release.keystore"}
+key_path=${THYQORA_KEYSTORE_PATH:-"$HOME/thyqora-signing/release.keystore"}
 key_alias=${THYQORA_KEY_ALIAS:-thyqora-release}
 key_dir=$(dirname "$key_path")
 
