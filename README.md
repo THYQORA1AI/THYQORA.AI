@@ -18,3 +18,40 @@ uvicorn app.main:app --reload
 شغّل الاختبارات من `backend/` باستخدام `python -m pytest -q`. يجب أن يطابق `backend/updates/manifest.json` بايتات `index.html`؛ وتوجد نسخة OTA مقابلة في `updates/`.
 
 تطلب الواجهة موافقة صريحة قبل إعادة محاولة الكود الذي ترصده فحوصات الأوامر الحساسة. التنفيذ الحالي subprocess بمهلة زمنية، وليس عزلًا أمنيًا على مستوى نظام التشغيل؛ لذلك لا تعرض تشغيل الكود لمستخدمين غير موثوقين أو للإنترنت العام.
+
+## تطبيق Android
+
+يستخدم التطبيق Capacitor بمعرّف ثابت `ai.thyqora.app`. بعد تثبيت Android SDK وJava:
+
+```sh
+npm ci
+npm run android:sync
+```
+
+عنوان Railway لا يُضمّن افتراضيًا. بعد نشر `/health` أدخل عنوان HTTPS ورمز `THYQORA_API_TOKEN` في تبويب «الذاكرة والربط»؛ يُحفظان محليًا في WebView ولا يُضمّن الرمز في الحزمة. على Railway أبقِ `THYQORA_API_TOKEN` سرًا، واضبط `THYQORA_ALLOWED_ORIGINS` على `https://localhost,capacitor://localhost` وأضف أصل الويب الفعلي عند استخدامه.
+
+لإنشاء keystore جديد لأول إصدار، شغّل `sh scripts/generate-android-keystore.sh` واتبع مطالبات `keytool` التفاعلية. يُحفظ الملف افتراضيًا خارج المستودع في `~/.config/thyqora/android/thyqora-release.keystore`. احتفظ بنسخة احتياطية آمنة؛ فقدانه يمنع توقيع تحديثات Android المتوافقة. أدخل كلمات المرور تفاعليًا في الطرفية ثم نفّذ البناء:
+
+```sh
+export THYQORA_KEYSTORE_PATH="$HOME/.config/thyqora/android/thyqora-release.keystore"
+export THYQORA_KEY_ALIAS=thyqora-release
+read -r -s -p "Keystore password: " THYQORA_KEYSTORE_PASSWORD; printf '\n'
+export THYQORA_KEYSTORE_PASSWORD
+read -r -s -p "Key password: " THYQORA_KEY_PASSWORD; printf '\n'
+export THYQORA_KEY_PASSWORD
+npm run android:aab # أو npm run android:apk
+unset THYQORA_KEYSTORE_PASSWORD THYQORA_KEY_PASSWORD
+```
+
+يفشل بناء release عند غياب بيانات التوقيع. لا تحفظ هذه القيم في Git أو في إعدادات الحزمة.
+
+## توقيع تحديثات OTA
+
+المفتاح العام Ed25519 مثبت داخل التطبيق والخادم، ويُرفض manifest غير الموقّع أو المعدّل قبل إتاحة التحديث أو تثبيته. مفتاح OTA الخاص مستقل عن keystore Android، ويجب أن يبقى خارج المستودع. وقّع النسختين المتطابقتين من manifest بعد تحديث `sha256` و`size_bytes`:
+
+```sh
+THYQORA_OTA_PRIVATE_KEY="$HOME/.config/thyqora/ota-ed25519.pem" \
+  python backend/scripts/sign_ota_manifests.py
+```
+
+يحافظ التثبيت على نسخة الواجهة السابقة للاسترجاع. لا تخلط بين مفتاح OTA ومفتاح Android، وخزّن كليهما في مكان آمن مع نسخ احتياطية.

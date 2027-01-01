@@ -76,9 +76,10 @@
     </section>
     <section class="tab-panel" id="memTab">
       <div class="card">
-        <input id="apiBaseInput" type="text" placeholder="https://your-railway-url" />
+        <input id="apiBaseInput" type="text" placeholder="عنوان Railway بعد النشر (https://...)" />
+        <input id="apiTokenInput" type="password" autocomplete="off" placeholder="THYQORA_API_TOKEN (محلي فقط)" />
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button id="saveApiBtn">حفظ السيرفر</button>
+          <button id="saveApiBtn">حفظ إعدادات الاتصال محلياً</button>
           <button id="exportBtn">تصدير JSON</button>
           <button id="clearLocalBtn">مسح الذاكرة</button>
         </div>
@@ -89,11 +90,29 @@
     const APP_VERSION = localStorage.getItem("thyqora_active_version") || "1.2.0";
     const LOCAL_KEY = "thyqora_local_sessions_v1";
     const PREV_HTML_KEY = "thyqora_prev_ui_html";
+    const OTA_PUBLIC_KEY_HEX = "dc2505544dc4debe2bd2d517cc54cdf1577f2b1c78cb9adc47ecc610f635fa24";
     let sessionId = null, pendingUpdate = null;
-    const getApiBase = () => (localStorage.getItem("thyqora_api_base") || "http://127.0.0.1:8000").replace(/\/$/, "");
+    const getApiBase = () => (localStorage.getItem("thyqora_api_base") || "").trim().replace(/\/$/, "");
+    const apiUrl = path => {
+      const base = getApiBase();
+      if (!base) throw new Error("اضبط عنوان Railway أولاً.");
+      const url = new URL(base);
+      const localHttp = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+      if ((!localHttp && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
+        throw new Error("يجب استخدام عنوان HTTPS صالح للخادم.");
+      }
+      return `${base}${path}`;
+    };
+    const apiHeaders = (json=false) => {
+      const headers = json ? {"Content-Type":"application/json"} : {};
+      const token = localStorage.getItem("thyqora_api_token");
+      if (token) headers["X-Thyqora-Key"] = token;
+      return headers;
+    };
     document.getElementById("verBadge").textContent = "v" + APP_VERSION;
     document.getElementById("updateStatus").textContent = "النسخة الحالية: v" + APP_VERSION;
     document.getElementById("apiBaseInput").value = getApiBase();
+    document.getElementById("apiTokenInput").value = localStorage.getItem("thyqora_api_token") || "";
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
       document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
       document.getElementById(b.dataset.tab).classList.add("active");
@@ -118,7 +137,8 @@
       if (!sessionId) sessionId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
       addMsg(text, "user");
       try {
-        const r = await fetch(`${getApiBase()}/api/chat`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ session_id:sessionId, message:text, voice:document.getElementById("voiceSelect").value, provider_mode:document.getElementById("providerModeSelect").value }) });
+        const r = await fetch(apiUrl("/api/chat"), { method:"POST", headers:apiHeaders(true), body:JSON.stringify({ session_id:sessionId, message:text, voice:document.getElementById("voiceSelect").value, provider_mode:document.getElementById("providerModeSelect").value }) });
+        if (!r.ok) throw new Error("تعذر إرسال الرسالة.");
         const d = await r.json(); sessionId = d.session_id || sessionId; addMsg(d.reply, "ai");
       } catch { addMsg("وضع عدم الاتصال: تم حفظ رسالتك محلياً.", "ai"); }
     }
@@ -127,7 +147,7 @@
     document.getElementById("newChatBtn").onclick = () => { sessionId = null; document.getElementById("messages").innerHTML = ""; };
     document.getElementById("stopSpeakBtn").onclick = () => { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); };
     async function requestCodeExecution(code, approvedDangerous=false) {
-      const r = await fetch(`${getApiBase()}/api/code/run`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ code, project_id:"beta_tester", approved_dangerous:approvedDangerous }) });
+      const r = await fetch(apiUrl("/api/code/run"), { method:"POST", headers:apiHeaders(true), body:JSON.stringify({ code, project_id:"beta_tester", approved_dangerous:approvedDangerous }) });
       if (!r.ok) throw new Error("تعذر تشغيل الكود.");
       return (await r.json()).execution;
     }
@@ -150,28 +170,72 @@
       const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
       return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,"0")).join("");
     }
+    function canonicalJson(value) {
+      if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+      if (value && typeof value === "object") {
+        return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+      }
+      return JSON.stringify(value);
+    }
+    function hexBytes(hex) {
+      return Uint8Array.from(hex.match(/.{2}/g), byte => parseInt(byte, 16));
+    }
+    function base64Bytes(text) {
+      return Uint8Array.from(atob(text), character => character.charCodeAt(0));
+    }
+    async function verifyOtaManifest(manifest) {
+      if (!manifest || typeof manifest.signature !== "string" || !crypto.subtle) return false;
+      const {signature, ...unsignedManifest} = manifest;
+      try {
+        const key = await crypto.subtle.importKey("raw", hexBytes(OTA_PUBLIC_KEY_HEX), {name:"Ed25519"}, false, ["verify"]);
+        return await crypto.subtle.verify({name:"Ed25519"}, key, base64Bytes(signature), new TextEncoder().encode(canonicalJson(unsignedManifest)));
+      } catch { return false; }
+    }
     document.getElementById("checkUpdateBtn").onclick = async () => {
       const st = document.getElementById("updateStatus");
       try {
-        const d = await (await fetch(`${getApiBase()}/api/updates/check?current_version=${encodeURIComponent(APP_VERSION)}`)).json();
-        if (d.update_available) { pendingUpdate = d; st.textContent = `يتوفر تحديث v${d.latest_version}: ${d.notes||""}`; document.getElementById("applyUpdateBtn").disabled = false; }
-        else { pendingUpdate = null; st.textContent = `أنت على أحدث نسخة (v${APP_VERSION}).`; document.getElementById("applyUpdateBtn").disabled = true; }
+        const r = await fetch(apiUrl(`/api/updates/check?current_version=${encodeURIComponent(APP_VERSION)}`), {headers:apiHeaders()});
+        if (!r.ok) throw new Error("تعذر التحقق من OTA.");
+        const d = await r.json();
+        if (d.update_available) {
+          if (!await verifyOtaManifest(d.manifest)) throw new Error("توقيع OTA غير صالح.");
+          pendingUpdate = d.manifest;
+          st.textContent = `يتوفر تحديث v${d.latest_version}: ${d.notes||""}`;
+          document.getElementById("applyUpdateBtn").disabled = false;
+        } else {
+          pendingUpdate = null;
+          st.textContent = `أنت على أحدث نسخة (v${APP_VERSION}).`;
+          document.getElementById("applyUpdateBtn").disabled = true;
+        }
       } catch { st.textContent = "تعذر فحص التحديثات."; }
     };
     document.getElementById("applyUpdateBtn").onclick = async () => {
       if (!pendingUpdate) return;
-      const d = await (await fetch(`${getApiBase()}/api/updates/bundle`)).json();
-      if (d.sha256 && (await sha256Hex(d.html)) !== d.sha256) { document.getElementById("updateStatus").textContent = "فشل التحقق SHA-256."; return; }
-      localStorage.setItem(PREV_HTML_KEY, document.documentElement.outerHTML);
-      localStorage.setItem("thyqora_active_version", d.version);
-      document.open(); document.write(d.html); document.close();
+      try {
+        if (!await verifyOtaManifest(pendingUpdate)) throw new Error("توقيع OTA غير صالح.");
+        const r = await fetch(apiUrl("/api/updates/bundle"), {headers:apiHeaders()});
+        if (!r.ok) throw new Error("تعذر تنزيل حزمة OTA.");
+        const d = await r.json();
+        if (d.version !== pendingUpdate.latest_version || d.size_bytes !== pendingUpdate.size_bytes || d.sha256 !== pendingUpdate.sha256 ||
+            new TextEncoder().encode(d.html).length !== pendingUpdate.size_bytes || await sha256Hex(d.html) !== pendingUpdate.sha256) {
+          throw new Error("فشل التحقق من سلامة حزمة OTA.");
+        }
+        localStorage.setItem(PREV_HTML_KEY, document.documentElement.outerHTML);
+        localStorage.setItem("thyqora_active_version", d.version);
+        document.open(); document.write(d.html); document.close();
+      } catch {
+        document.getElementById("updateStatus").textContent = "فشل التحقق من توقيع أو سلامة OTA.";
+      }
     };
     document.getElementById("rollbackBtn").onclick = () => { const p = localStorage.getItem(PREV_HTML_KEY); if (p) { document.open(); document.write(p); document.close(); } };
-    document.getElementById("saveApiBtn").onclick = () => { localStorage.setItem("thyqora_api_base", document.getElementById("apiBaseInput").value.trim()); };
+    document.getElementById("saveApiBtn").onclick = () => {
+      localStorage.setItem("thyqora_api_base", document.getElementById("apiBaseInput").value.trim().replace(/\/$/, ""));
+      localStorage.setItem("thyqora_api_token", document.getElementById("apiTokenInput").value.trim());
+    };
     document.getElementById("exportBtn").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(readStore(),null,2)],{type:"application/json"})); a.download="thyqora-beta-memory.json"; a.click(); };
     document.getElementById("clearLocalBtn").onclick = () => { localStorage.removeItem(LOCAL_KEY); document.getElementById("messages").innerHTML=""; renderSessions(); };
     document.getElementById("fileBtn").onclick = () => document.getElementById("fileInput").click();
-    document.getElementById("fileInput").onchange = async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("file",f); fd.append("save_file","true"); try { const d = await (await fetch(`${getApiBase()}/api/files/inspect`,{method:"POST",body:fd})).json(); addMsg(`تم فحص الملف: ${d.filename} (${d.size_kb} KB)`,"user"); } catch { addMsg(`تم اختيار الملف محلياً: ${f.name}`,"user"); } };
+    document.getElementById("fileInput").onchange = async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("file",f); fd.append("save_file","true"); try { const r = await fetch(apiUrl("/api/files/inspect"),{method:"POST",headers:apiHeaders(),body:fd}); if (!r.ok) throw new Error(); const d = await r.json(); addMsg(`تم فحص الملف: ${d.filename} (${d.size_kb} KB)`,"user"); } catch { addMsg(`تم اختيار الملف محلياً: ${f.name}`,"user"); } };
     document.getElementById("camBtn").onclick = async () => { try { const s = await navigator.mediaDevices.getUserMedia({video:true}); s.getTracks().forEach(t=>t.stop()); addMsg("تم التحقق من الكاميرا.","ai"); } catch { addMsg("تعذر الوصول للكاميرا.","ai"); } };
     document.getElementById("micBtn").onclick = () => { const SR = window.SpeechRecognition||window.webkitSpeechRecognition; if (!SR) return addMsg("المتصفح لا يدعم STT المباشر.","ai"); const r = new SR(); r.lang="ar-IQ"; r.onresult = e => { document.getElementById("promptInput").value=e.results[0][0].transcript; sendMsg(); }; r.start(); };
     renderSessions();

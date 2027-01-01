@@ -1,9 +1,13 @@
+import base64
 import hashlib
 import json
 from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from app.main import app
+from app.ota_signing import canonical_manifest_bytes, verify_manifest_signature
 from app.sandbox import check_command_safety
 
 client = TestClient(app)
@@ -52,6 +56,7 @@ def test_ota_manifest_matches_bundle_and_api():
     bundle = (updates_dir / manifest["bundle_file"]).read_bytes()
     expected_hash = hashlib.sha256(bundle).hexdigest()
 
+    assert verify_manifest_signature(manifest)
     assert expected_hash == manifest["sha256"]
     assert len(bundle) == manifest["size_bytes"]
 
@@ -64,3 +69,34 @@ def test_ota_manifest_matches_bundle_and_api():
     response = client.get("/api/updates/bundle")
     assert response.status_code == 200
     assert hashlib.sha256(response.json()["html"].encode("utf-8")).hexdigest() == expected_hash
+
+def test_ed25519_ota_signature_detects_tampering_and_missing_signature():
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    ).hex()
+    manifest = {"latest_version": "1.2.2", "sha256": "abc", "size_bytes": 3}
+    manifest["signature"] = base64.b64encode(
+        private_key.sign(canonical_manifest_bytes(manifest))
+    ).decode("ascii")
+
+    assert verify_manifest_signature(manifest, public_key)
+    assert not verify_manifest_signature({key: value for key, value in manifest.items() if key != "signature"}, public_key)
+    tampered = {**manifest, "latest_version": "9.9.9"}
+    assert not verify_manifest_signature(tampered, public_key)
+
+def test_ota_endpoints_reject_unsigned_manifest(monkeypatch, tmp_path):
+    bundle = b"<html>not signed</html>"
+    (tmp_path / "index.html").write_bytes(bundle)
+    manifest = {
+        "latest_version": "9.9.9",
+        "bundle_file": "index.html",
+        "sha256": hashlib.sha256(bundle).hexdigest(),
+        "size_bytes": len(bundle),
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr("app.main._updates_dir", lambda: tmp_path)
+
+    assert client.get("/api/updates/check").status_code == 503
+    assert client.get("/api/updates/bundle").status_code == 503

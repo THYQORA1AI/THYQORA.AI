@@ -1,0 +1,8 @@
+{
+  "appId": "ai.thyqora.app",
+  "appName": "THYQORA.AI",
+  "webDir": "frontend/www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

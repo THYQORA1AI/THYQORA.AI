@@ -1,4 +1,4 @@
-import hashlib, json, os, re, time, uuid
+import hashlib, hmac, json, os, re, time, uuid
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Literal, Optional
@@ -12,13 +12,14 @@ from app.sandbox import run_python_isolated, save_project_version
 from app.storage import init_db, append_message, get_messages, list_sessions, delete_session, save_voice_pref, upsert_provider, list_providers, set_provider_enabled
 from app.voice_ws import router as voice_router
 from app.error_log import record_error
+from app.ota_signing import verify_manifest_signature
 
 APP_NAME = "THYQORA.AI"
 OWNER = "مصطفى"
 APP_VERSION = os.getenv("THYQORA_APP_VERSION", "1.2.0")
 
 app = FastAPI(title=f"{APP_NAME} Core", version=APP_VERSION)
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv("THYQORA_ALLOWED_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("THYQORA_ALLOWED_ORIGINS", "https://localhost,capacitor://localhost,http://localhost:8000,http://127.0.0.1:8000").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(voice_router)
 init_db()
 
@@ -85,6 +86,35 @@ def _parse_version(v: str) -> tuple[int, ...]:
     parts = [int(x) for x in re.findall(r"\d+", v or "0")]
     return tuple(parts) if parts else (0,)
 
+def _read_signed_update() -> tuple[dict, bytes]:
+    manifest_path = _updates_dir() / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="لا يوجد تحديث متاح")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=503, detail="ملف تحديث غير صالح") from exc
+    if not isinstance(manifest, dict) or not verify_manifest_signature(manifest):
+        raise HTTPException(status_code=503, detail="توقيع تحديث OTA غير صالح")
+    bundle_file = Path(str(manifest.get("bundle_file", ""))).name
+    bundle_path = (_updates_dir() / bundle_file).resolve()
+    if not bundle_file or _updates_dir() not in bundle_path.parents or not bundle_path.is_file():
+        raise HTTPException(status_code=503, detail="ملف التحديث غير موجود")
+    try:
+        content = bundle_path.read_bytes()
+        expected_size = manifest["size_bytes"]
+        expected_hash = manifest["sha256"]
+    except (OSError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=503, detail="بيانات التحديث غير مكتملة") from exc
+    if (
+        not isinstance(expected_size, int)
+        or expected_size != len(content)
+        or not isinstance(expected_hash, str)
+        or not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_hash)
+    ):
+        raise HTTPException(status_code=503, detail="فشل التحقق من سلامة حزمة التحديث")
+    return manifest, content
+
 @app.get("/health")
 def health():
     return {"app": APP_NAME, "owner": OWNER, "version": APP_VERSION, "status": "ok", "external_providers_required": False, "default_provider_mode": "offline_only"}
@@ -94,22 +124,14 @@ def check_updates(current_version: str = "1.0.0", channel: str = "beta"):
     manifest_path = _updates_dir() / "manifest.json"
     if not manifest_path.exists():
         return {"update_available": False, "current_version": current_version, "latest_version": APP_VERSION, "channel": channel}
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest, _ = _read_signed_update()
     latest = manifest.get("latest_version", current_version)
-    return {"update_available": _parse_version(latest) > _parse_version(current_version), "current_version": current_version, "latest_version": latest, "channel": manifest.get("channel", channel), "notes": manifest.get("notes", ""), "bundle_url": manifest.get("bundle_url", "/api/updates/bundle"), "sha256": manifest.get("sha256", ""), "size_bytes": manifest.get("size_bytes", 0)}
+    return {"update_available": _parse_version(latest) > _parse_version(current_version), "current_version": current_version, "latest_version": latest, "channel": manifest.get("channel", channel), "notes": manifest.get("notes", ""), "bundle_url": manifest.get("bundle_url", "/api/updates/bundle"), "sha256": manifest["sha256"], "size_bytes": manifest["size_bytes"], "manifest": manifest}
 
 @app.get("/api/updates/bundle")
 def get_update_bundle():
-    manifest_path = _updates_dir() / "manifest.json"
-    if not manifest_path.exists():
-        raise HTTPException(status_code=404, detail="لا يوجد تحديث متاح")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    bundle_file = Path(manifest.get("bundle_file", "index.html")).name
-    bundle_path = (_updates_dir() / bundle_file).resolve()
-    if _updates_dir() not in bundle_path.parents or not bundle_path.exists():
-        raise HTTPException(status_code=404, detail="ملف التحديث غير موجود")
-    content = bundle_path.read_text(encoding="utf-8")
-    return {"version": manifest.get("latest_version", APP_VERSION), "notes": manifest.get("notes", ""), "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "html": content}
+    manifest, content = _read_signed_update()
+    return {"version": manifest.get("latest_version", APP_VERSION), "notes": manifest.get("notes", ""), "sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content), "html": content.decode("utf-8")}
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request, x_thyqora_key: Optional[str] = Header(default=None)):

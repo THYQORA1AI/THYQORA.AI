@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">THYQORA.AI</string>
+    <string name="title_activity_main">THYQORA.AI</string>
+    <string name="package_name">ai.thyqora.app</string>
+    <string name="custom_url_scheme">ai.thyqora.app</string>
+</resources>
