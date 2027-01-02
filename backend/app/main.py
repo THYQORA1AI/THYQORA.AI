@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from app.providers import generate_reply, synthesize_speech, enroll_voiceprint_hash, check_provider_health
 from app.sandbox import run_python_isolated, save_project_version
 from app.storage import init_db, append_message, get_messages, list_sessions, delete_session, save_voice_pref, upsert_provider, list_providers, set_provider_enabled
-from app.voice_ws import router as voice_router
+from app.voice_ws import DEFAULT_ALLOWED_ORIGINS, router as voice_router
 from app.error_log import record_error
 from app.ota_signing import verify_manifest_signature
 
@@ -19,7 +19,7 @@ OWNER = "مصطفى"
 APP_VERSION = os.getenv("THYQORA_APP_VERSION", "1.2.0")
 
 app = FastAPI(title=f"{APP_NAME} Core", version=APP_VERSION)
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv("THYQORA_ALLOWED_ORIGINS", "https://localhost,capacitor://localhost,http://localhost:8000,http://127.0.0.1:8000").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("THYQORA_ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(voice_router)
 init_db()
 
@@ -50,9 +50,15 @@ class ProviderRequest(BaseModel):
 class ProviderToggleRequest(BaseModel):
     enabled: bool
 
-def verify_access(x_thyqora_key: Optional[str], request: Optional[Request] = None) -> None:
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() == "true"
+
+def verify_access(x_thyqora_key: Optional[str], request: Optional[Request] = None, require_token: bool = False) -> None:
     api_token = os.getenv("THYQORA_API_TOKEN", "").strip()
-    if api_token and x_thyqora_key != api_token:
+    # Fail closed: anonymous access is an explicit local-development opt-in and never covers require_token routes.
+    if not api_token and (require_token or not _env_flag("THYQORA_ALLOW_ANONYMOUS")):
+        raise HTTPException(status_code=503, detail="المصادقة غير مهيأة على الخادم")
+    if api_token and not hmac.compare_digest((x_thyqora_key or "").encode("utf-8"), api_token.encode("utf-8")):
         record_error("auth", "unauthorized_access_attempt")
         raise HTTPException(status_code=401, detail="غير مصرح بالوصول")
     limit = int(os.getenv("THYQORA_RATE_LIMIT_PER_MIN", "60"))
@@ -163,7 +169,9 @@ def session_remove(session_id: str, request: Request, x_thyqora_key: Optional[st
 
 @app.post("/api/code/run")
 def code_run(req: CodeExecRequest, request: Request, x_thyqora_key: Optional[str] = Header(default=None)):
-    verify_access(x_thyqora_key, request)
+    verify_access(x_thyqora_key, request, require_token=True)
+    if not _env_flag("THYQORA_ENABLE_CODE_EXEC"):
+        raise HTTPException(status_code=403, detail="تنفيذ الكود معطل على هذا الخادم")
     result = run_python_isolated(req.code, approved_dangerous=req.approved_dangerous)
     if result["status"] == "approval_required":
         return {"version": None, "execution": result}
@@ -201,17 +209,17 @@ async def inspect_file(file: UploadFile = File(...), save_file: bool = Form(Fals
 
 @app.get("/api/providers")
 def providers_list(request: Request, x_thyqora_key: Optional[str] = Header(default=None)):
-    verify_access(x_thyqora_key, request)
+    verify_access(x_thyqora_key, request, require_token=True)
     return {"providers": list_providers()}
 
 @app.post("/api/providers")
 def providers_upsert(req: ProviderRequest, request: Request, x_thyqora_key: Optional[str] = Header(default=None)):
-    verify_access(x_thyqora_key, request)
+    verify_access(x_thyqora_key, request, require_token=True)
     return upsert_provider(req.id, req.name, req.kind, req.endpoint, req.priority, req.enabled, req.is_external)
 
 @app.patch("/api/providers/{provider_id}")
 def providers_toggle(provider_id: str, req: ProviderToggleRequest, request: Request, x_thyqora_key: Optional[str] = Header(default=None)):
-    verify_access(x_thyqora_key, request)
+    verify_access(x_thyqora_key, request, require_token=True)
     ok = set_provider_enabled(provider_id, req.enabled)
     if not ok:
         raise HTTPException(status_code=404, detail="المزود غير موجود")
@@ -219,7 +227,7 @@ def providers_toggle(provider_id: str, req: ProviderToggleRequest, request: Requ
 
 @app.get("/api/providers/{provider_id}/health")
 async def providers_health(provider_id: str, request: Request, x_thyqora_key: Optional[str] = Header(default=None)):
-    verify_access(x_thyqora_key, request)
+    verify_access(x_thyqora_key, request, require_token=True)
     matched = next((p for p in list_providers() if p["id"] == provider_id), None)
     if not matched:
         raise HTTPException(status_code=404, detail="المزود غير موجود")
