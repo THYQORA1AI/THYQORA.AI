@@ -19,6 +19,14 @@ uvicorn app.main:app --reload
 
 تنفيذ الكود `/api/code/run` معطّل افتراضيًا (403)، ولا يعمل إلا مع `THYQORA_ENABLE_CODE_EXEC=true` ورمز مضبوط. لا تفعّله على خادم عام.
 
+### WebSocket الصوتي
+
+`/ws/voice/{session_id}` معطّل افتراضيًا. يعمل فقط مع `THYQORA_ENABLE_VOICE_WS=true` ورمز مضبوط وOrigin مدرج في `THYQORA_ALLOWED_ORIGINS`. أول رسالة يجب أن تكون `{"type":"auth","token":"..."}` خلال 5 ثوانٍ، ويرد الخادم `{"type":"ready"}` قبل قبول `utterance` و`interrupt`. لا تضع الرمز في العنوان.
+
+الحدود: 8192 بايت للرسالة، و10 اتصالات متزامنة لكل عملية خادم. عند تشغيل Uvicorn بأمر مخصص أضف `--ws-max-size 65536`.
+
+الواجهة الحالية لا تستخدم هذا المسار؛ زر الميكروفون يحوّل الكلام إلى نص في المتصفح ثم يرسله إلى `/api/chat`.
+
 ## الاختبارات وOTA
 
 شغّل الاختبارات من `backend/` باستخدام `python -m pytest -q`. يجب أن يطابق `backend/updates/manifest.json` بايتات `index.html`؛ وتوجد نسخة OTA مقابلة في `updates/`.

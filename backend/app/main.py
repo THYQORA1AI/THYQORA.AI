@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from app.providers import generate_reply, synthesize_speech, enroll_voiceprint_hash, check_provider_health
 from app.sandbox import run_python_isolated, save_project_version
 from app.storage import init_db, append_message, get_messages, list_sessions, delete_session, save_voice_pref, upsert_provider, list_providers, set_provider_enabled
-from app.voice_ws import router as voice_router
+from app.voice_ws import DEFAULT_ALLOWED_ORIGINS, router as voice_router
 from app.error_log import record_error
 from app.ota_signing import verify_manifest_signature
 
@@ -19,7 +19,7 @@ OWNER = "مصطفى"
 APP_VERSION = os.getenv("THYQORA_APP_VERSION", "1.2.0")
 
 app = FastAPI(title=f"{APP_NAME} Core", version=APP_VERSION)
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv("THYQORA_ALLOWED_ORIGINS", "https://localhost,capacitor://localhost,http://localhost:8000,http://127.0.0.1:8000").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("THYQORA_ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(voice_router)
 init_db()
 
